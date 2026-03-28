@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bubble Shooter - Task Reward</title>
+    <style>
+        /* CSS Design */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a2a6c, #b21f1f, #fdbb2d);
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: white;
+            user-select: none;
+        }
+
+        .game-container {
+            position: relative;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        header {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 1.2rem;
+            text-shadow: 1px 1px 2px black;
+        }
+
+        canvas {
+            background: #000;
+            border-radius: 10px;
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.8);
+            cursor: crosshair;
+            max-width: 100%;
+        }
+
+        /* Task Button Style */
+        .task-btn {
+            margin-top: 15px;
+            padding: 12px 30px;
+            background: linear-gradient(45deg, #FFD700, #FFA500);
+            border: none;
+            border-radius: 50px;
+            color: #333;
+            font-weight: bold;
+            font-size: 1.1rem;
+            cursor: pointer;
+            box-shadow: 0 5px 15px rgba(255, 165, 0, 0.4);
+            transition: transform 0.2s, box-shadow 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .task-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(255, 165, 0, 0.6);
+        }
+
+        .task-btn:active {
+            transform: translateY(1px);
+        }
+
+        .task-btn:disabled {
+            background: #555;
+            color: #888;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        .task-icon {
+            font-size: 1.4rem;
+        }
+
+        /* Modal / Popup Style */
+        .modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            color: #333;
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+            display: none; /* Default hidden */
+            z-index: 10;
+            width: 300px;
+        }
+
+        .modal h2 { margin-top: 0; color: #d32f2f; }
+        .modal p { font-size: 1.1rem; margin: 20px 0; }
+        .modal button {
+            background: #1a2a6c;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+
+        /* Power Up Indicator */
+        .power-indicator {
+            position: absolute;
+            top: 60px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            color: #FFD700;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: bold;
+            display: none;
+            border: 2px solid #FFD700;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <header>
+            <div>Score: <span id="score">0</span></div>
+            <div>Level: <span id="level">1</span></div>
+        </header>
+        
+        <canvas id="gameCanvas" width="480" height="640"></canvas>
+        <div id="powerMsg" class="power-indicator">🔥 FIRE POWER ACTIVE! 🔥</div>
+
+        <!-- Task Reward Button -->
+        <button id="taskBtn" class="task-btn" onclick="claimReward()">
+            <span class="task-icon">🎁</span> Watch Ad / Task
+        </button>
+
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="modal">
+            <h2>Game Over!</h2>
+            <p>Score: <span id="finalScore">0</span></p>
+            <button onclick="resetGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        /* JavaScript Logic */
+        
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const levelEl = document.getElementById('level');
+        const modal = document.getElementById('gameOverModal');
+        const finalScoreEl = document.getElementById('finalScore');
+        const taskBtn = document.getElementById('taskBtn');
+        const powerMsg = document.getElementById('powerMsg');
+
+        // Game Constants
+        const rows = 9;
+        const cols = 12; // Even number for hex grid
+        const bubbleRadius = 20;
+        const bubbleDiameter = bubbleRadius * 2;
+        const grid = [];
+        let particles = [];
+        let score = 0;
+        let level = 1;
+        let animationId;
+        
+        // Colors for bubbles
+        const colors = ['#FF5252', '#448AFF', '#69F0AE', '#E040FB', '#FFD740'];
+        
+        // Shooter & Bullet
+        let shooter = { x: canvas.width / 2, y: canvas.height - 30, angle: -Math.PI / 2 };
+        let bullet = null;
+        let nextBubbleColor = '';
+        
+        // Game State
+        let isGameOver = false;
+        let isFirePower = false; // Reward state
+        let firePowerEndTime = 0;
+
+        // Initialize Grid
+        function initGrid() {
+            for (let r = 0; r < rows; r++) {
+                grid[r] = [];
+                for (let c = 0; c < cols; c++) {
+                    // Offset for hex grid
+                    let offset = (r % 2) * bubbleRadius;
+                    grid[r][c] = {
+                        x: c * bubbleDiameter + bubbleRadius + offset,
+                        y: r * (bubbleDiameter - 5) + bubbleRadius, // -5 for overlap
+                        color: colors[Math.floor(Math.random() * (level + 2)) % colors.length],
+                        active: true
+                    };
+                }
+            }
+            updateNextBullet();
+        }
+
+        function updateNextBullet() {
+            // Pick a random color from active bubbles
+            const activeColors = new Set();
+            grid.forEach(row => row.forEach(b => {
+                if (b.active && !isFirePower) activeColors.add(b.color);
+            }));
+
+            if (activeColors.size === 0 && !isFirePower) {
+                 // If grid empty (Win state logic simplified here)
+                 activeColors.add(colors[Math.floor(Math.random() * colors.length)]);
+            }
+
+            if (isFirePower) {
+                nextBubbleColor = '#FF0000'; // Special Fire Color
+            } else {
+                const colorArray = Array.from(activeColors);
+                nextBubbleColor = colorArray[Math.floor(Math.random() * colorArray.length)];
+            }
+        }
+
+        // Input Handling
+        canvas.addEventListener('mousemove', (e) => {
+            if (isGameOver) return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            
+            // Calculate angle
+            const dx = mouseX - shooter.x;
+            const dy = mouseY - shooter.y;
+            shooter.angle = Math.atan2(dy, dx);
+        });
+
+        canvas.addEventListener('click', () => {
+            if (isGameOver || bullet) return;
+            
+            bullet = {
+                x: shooter.x,
+                y: shooter.y,
+                vx: Math.cos(shooter.angle) * 10,
+                vy: Math.sin(shooter.angle) * 10,
+                color: isFirePower ? '#FFFFFF' : nextBubbleColor, // White bullet for fire power
+                isFire: isFirePower
+            };
+            
+            if (isFirePower) {
+                // Turn off fire power after shooting once (or keep timer)
+                // Logic: Keep timer based for now
+            } else {
+                updateNextBullet();
+            }
+        });
+
+        // Task Reward Function
+        function claimReward() {
+            if (isFirePower) return;
+
+            // Simulate watching an ad or doing a task
+            const originalText = taskBtn.innerHTML;
+            taskBtn.disabled = true;
+            taskBtn.innerHTML = "⏳ Processing Task...";
+
+            setTimeout(() => {
+                // Activate Reward
+                isFirePower = true;
+                firePowerEndTime = Date.now() + 10000; // 10 seconds power
+                powerMsg.style.display = 'block';
+                
+                // Visual feedback
+                taskBtn.innerHTML = "✅ Reward Claimed!";
+                setTimeout(() => {
+                    taskBtn.disabled = false;
+                    taskBtn.innerHTML = originalText;
+                }, 2000);
+
+            }, 1500); // Fake delay
+        }
+
+        // Game Loop
+        function update() {
+            if (isGameOver) return;
+
+            // Check Fire Power Timer
+            if (isFirePower && Date.now() > firePowerEndTime) {
+                isFirePower = false;
+                powerMsg.style.display = 'none';
+                updateNextBullet();
+            }
+
+            // Bullet Physics
+            if (bullet) {
+                bullet.x += bullet.vx;
+                bullet.y += bullet.vy;
+
+                // Wall Collision
+                if (bullet.x - bubbleRadius < 0 || bullet.x + bubbleRadius > canvas.width) {
+                    bullet.vx *= -1;
+                }
+
+                // Ceiling Collision
+                if (bullet.y - bubbleRadius < 0) {
+                    snapBubble();
+                }
+
+                // Bubble Collision
+                let hit = false;
+                for (let r = 0; r < rows; r++) {
+                    for (let c = 0; c < cols; c++) {
+                        let b = grid[r][c];
+                        if (b.active) {
+                            let dx = bullet.x - b.x;
+                            let dy = bullet.y - b.y;
+                            let dist = Math.sqrt(dx * dx + dy * dy);
+
+                            if (dist < bubbleDiameter) {
+                                hit = true;
+                                snapBubble();
+                                break;
+                            }
+                        }
+                    }
+                    if (hit) break;
+                }
+            }
+
+            // Remove floating bubbles
+            removeFloatingBubbles();
+
+            // Check Game Over (Bubble touches bottom line approx)
+            for (let c = 0; c < cols; c++) {
+                // Check last active row
+                for(let r = rows-1; r >= 0; r--) {
+                     if(grid[r] && grid[r][c] && grid[r][c].active) {
+                         if(grid[r][c].y > canvas.height - 100) {
+                             endGame();
+                             return;
+                         }
+                         break;
+                     }
+                }
+            }
+        }
+
+        function snapBubble() {
+            // Find closest grid position
+            let closestR = -1, closestC = -1;
+            let minDist = Infinity;
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    let b = grid[r][c];
+                    if (!b.active) {
+                        let dx = bullet.x - b.x;
+                        let dy = bullet.y - b.y;
+                        let dist = Math.sqrt(dx * dx + dy * dy);
+                        if (dist < minDist) {
+                            minDist = dist;
+                            closestR = r;
+                            closestC = c;
+                        }
+                    }
+                }
+            }
+
+            if (closestR !== -1) {
+                grid[closestR][closestC].active = true;
+                grid[closestR][closestC].color = isFirePower ? '#FF0000' : nextBubbleColor; // Red for fire ball impact
+                
+                // Create Particles
+                createParticles(grid[closestR][closestC].x, grid[closestR][closestC].y, grid[closestR][closestC].color);
+
+                if (isFirePower) {
+                    // FIRE MODE: Destroy everything around it + same color
+                    destroyNeighbors(closestR, closestC);
+                } else {
+                    // NORMAL MODE: Find matches
+                    let matches = findMatches(closestR, closestC, grid[closestR][closestC].color, []);
+                    if (matches.length >= 3) {
+                        matches.forEach(m => {
+                            grid[m.r][m.c].active = false;
+                            score += 10;
+                            createParticles(grid[m.r][m.c].x, grid[m.r][m.c].y, grid[m.r][m.c].color);
+                        });
+                    }
+                }
+                
+                scoreEl.innerText = score;
+                if(score > level * 200) {
+                    level++;
+                    levelEl.innerText = level;
+                    // Add new row? (Simplified: Just reset board for endless feel or continue)
+                    // For this demo, we just keep playing until lose
+                }
+            }
+            
+            bullet = null;
+            updateNextBullet();
+        }
+
+        function destroyNeighbors(r, c) {
+            // Simple radius destroy for fire power
+            for (let i = r - 1; i <= r + 1; i++) {
+                for (let j = c - 1; j <= c + 1; j++) {
+                    if (i >= 0 && i < rows && j >= 0 && j < cols && grid[i][j].active) {
+                        grid[i][j].active = false;
+                        score += 20;
+                    }
+                }
+            }
+        }
+
+        function findMatches(r, c, color, matches) {
+            matches.push({r, c});
+            // Check neighbors (6 directions for hex)
+            // Simplified 4-direction check for basic collision logic, 
+            // but for hex grid we need specific offsets.
+            // Offsets depend on even/odd row.
+            
+            let directions = [];
+            if (r % 2 === 0) { // Even row
+                directions = [[-1, -1], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 0]];
+            } else { // Odd row
+                directions = [[-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0], [1, 1]];
+            }
+
+            for (let d of directions) {
+                let nr = r + d[0];
+                let nc = c + d[1];
+
+                if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+                    if (grid[nr][nc].active && grid[nr][nc].color === color) {
+                        // Check if already in matches to avoid infinite loop
+                        let alreadyFound = matches.find(m => m.r === nr && m.c === nc);
+                        if (!alreadyFound) {
+                            findMatches(nr, nc, color, matches);
+                        }
+                    }
+                }
+            }
+            return matches;
+        }
+
+        function removeFloatingBubbles() {
+            // BFS from top row to mark anchored bubbles
+            let anchored = Array(rows).fill().map(() => Array(cols).fill(false));
+            
+            let queue = [];
+            for (let c = 0; c < cols; c++) {
+                if (grid[0][c].active) {
+                    anchored[0][c] = true;
+                    queue.push({r: 0, c: c});
+                }
+            }
+
+            while(queue.length > 0) {
+                let curr = queue.shift();
+                let r = curr.r;
+                let c = curr.c;
+                
+                let directions = [];
+                if (r % 2 === 0) directions = [[-1, -1], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 0]];
+                else directions = [[-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0], [1, 1]];
+
+                for (let d of directions) {
+                    let nr = r + d[0];
+                    let nc = c + d[1];
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+                        if (grid[nr][nc].active && !anchored[nr][nc]) {
+                            anchored[nr][nc] = true;
+                            queue.push({r: nr, c: nc});
+                        }
+                    }
+                }
+            }
+
+            // Remove non-anchored
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (grid[r][c].active && !anchored[r][c]) {
+                        grid[r][c].active = false;
+                        score += 5; // Bonus for dropping
+                        createParticles(grid[r][c].x, grid[r][c].y, grid[r][c].color);
+                    }
+                }
+            }
+            scoreEl.innerText = score;
+        }
+
+        // Particle System
+        function createParticles(x, y, color) {
+            for(let i=0; i<5; i++) {
+                particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 5,
+                    vy: (Math.random() - 0.5) * 5,
+                    life: 1.0,
+                    color: color
+                });
+            }
+        }
+
+        function updateParticles() {
+            for(let i=particles.length-1; i>=0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.05;
+                if(p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        // Drawing
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Grid Bubbles
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    let b = grid[r][c];
+                    if (b.active) {
+                        drawCircle(b.x, b.y, b.color);
+                        // Shine effect
+                        ctx.beginPath();
+                        ctx.arc(b.x - 5, b.y - 5, 4, 0, Math.PI * 2);
+                        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                        ctx.fill();
+                    }
+                }
+            }
+
+            // Draw Bullet
+            if (bullet) {
+                drawCircle(bullet.x, bullet.y, bullet.color);
+            } else {
+                // Draw Next Bubble in Shooter
+                drawCircle(shooter.x, shooter.y, nextBubbleColor);
+            }
+
+            // Draw Shooter Arrow
+            ctx.beginPath();
+            ctx.moveTo(shooter.x, shooter.y);
+            ctx.lineTo(shooter.x + Math.cos(shooter.angle) * 40, shooter.y + Math.sin(shooter.angle) * 40);
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Draw Particles
+            particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                drawCircle(p.x, p.y, p.color);
+                ctx.globalAlpha = 1.0;
+            });
+        }
+
+        function drawCircle(x, y, color) {
+            ctx.beginPath();
+            ctx.arc(x, y, bubbleRadius - 1, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+            ctx.stroke();
+        }
+
+        function endGame() {
+            isGameOver = true;
+    
